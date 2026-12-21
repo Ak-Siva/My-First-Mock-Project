@@ -239,10 +239,9 @@
 <div id="root"></div>
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 <script>
-  // Set this to the deployed backend origin, without a trailing slash.
-  // Example: https://karur-ambulance-api.onrender.com
+  // Deployed Render backend origin (REST API + Socket.IO).
   window.APP_CONFIG = window.APP_CONFIG || {
-    API_BASE_URL: ''
+    API_BASE_URL: 'https://karur-ambulance-backend.onrender.com'
   };
 </script>
 <script type="text/babel">
