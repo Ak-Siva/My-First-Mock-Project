@@ -52,7 +52,9 @@ const getAlerts = async (req, res) => {
   try {
     const query = req.user.role === 'civilian'
       ? { civilian: req.user._id }
-      : req.user.role === 'driver' ? { status: 'pending' } : null;
+      : req.user.role === 'driver'
+        ? { $or: [{ status: 'pending' }, { status: 'accepted', driver: req.user._id }] }
+        : null;
     if (!query) return res.status(403).json({ success: false, message: 'Role not authorized.' });
     const alerts = await Alert.find(query).sort({ createdAt: -1 }).limit(50).lean();
     return res.status(200).json({ success: true, alerts });
