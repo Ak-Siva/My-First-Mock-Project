@@ -1,121 +1,106 @@
-// server.js
-// Entry point: Express + Socket.io + MongoDB
-
+// Express and Socket.IO entry point.
 require('dotenv').config();
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
+const mongoose = require('mongoose');
 const connectDB = require('./config/database');
 const { verifyToken } = require('./utils/jwtService');
+const User = require('./models/User');
 
-// --- Route imports ---
 const authRoutes = require('./routes/authRoutes');
 const alertRoutes = require('./routes/alertRoutes');
 const driverRoutes = require('./routes/driverRoutes');
 
-// --- App setup ---
 const app = express();
 const server = http.createServer(app);
+const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:3000')
+  .split(',').map((origin) => origin.trim()).filter(Boolean);
 
-// --- Socket.io ---
 const io = new Server(server, {
-  cors: {
-    origin: process.env.CLIENT_URL || 'http://localhost:3000',
-    methods: ['GET', 'POST'],
-    credentials: true,
-  },
+  cors: { origin: allowedOrigins, methods: ['GET', 'POST'], credentials: true },
 });
 
-// Inject io into every request so controllers can emit events
-app.use((req, _res, next) => {
-  req.io = io;
-  next();
-});
+app.use((req, _res, next) => { req.io = io; next(); });
+app.use(cors({ origin: allowedOrigins, credentials: true }));
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 
-// --- Middleware ---
-app.use(cors({
-  origin: process.env.CLIENT_URL || 'http://localhost:3000',
-  credentials: true,
-}));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
-// Global rate limiter
 const globalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 200,
+  windowMs: 15 * 60 * 1000, max: 200, standardHeaders: true, legacyHeaders: false,
   message: { success: false, message: 'Too many requests. Please slow down.' },
 });
 app.use('/api', globalLimiter);
 
-// --- Routes ---
 app.use('/api/auth', authRoutes);
 app.use('/api/alerts', alertRoutes);
 app.use('/api/drivers', driverRoutes);
 
-// Health check
 app.get('/health', (_req, res) => {
   res.json({ status: 'OK', service: 'Karur Ambulance API', timestamp: new Date().toISOString() });
 });
-
-// 404 handler
-app.use((_req, res) => {
-  res.status(404).json({ success: false, message: 'Route not found.' });
-});
-
-// Global error handler
+app.use((_req, res) => res.status(404).json({ success: false, message: 'Route not found.' }));
 app.use((err, _req, res, _next) => {
   console.error('Unhandled error:', err);
   res.status(500).json({ success: false, message: 'Internal server error.' });
 });
 
-// --- Socket.io Logic ---
-io.use((socket, next) => {
-  // Authenticate socket connections via JWT query param
-  const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-  if (!token) return next(new Error('Authentication token missing.'));
+io.use(async (socket, next) => {
   try {
+    const token = socket.handshake.auth?.token;
+    if (typeof token !== 'string' || !token) return next(new Error('Authentication token missing.'));
     const decoded = verifyToken(token);
-    socket.user = decoded;
+    if (!decoded.id || !mongoose.isValidObjectId(decoded.id)) return next(new Error('Invalid token.'));
+    const user = await User.findById(decoded.id).select('_id role isVerified');
+    if (!user || !user.isVerified || user.role !== decoded.role) return next(new Error('Account is not authorized.'));
+    socket.user = { id: user._id.toString(), role: user.role };
     next();
-  } catch {
+  } catch (_error) {
     next(new Error('Invalid or expired token.'));
   }
 });
 
 io.on('connection', (socket) => {
   const { id: userId, role } = socket.user;
-  console.log(`🔌 ${role} connected: ${userId} (socket: ${socket.id})`);
-
-  // Join role-specific rooms for targeted broadcasts
   socket.join(role === 'driver' ? 'drivers' : 'civilians');
-  // Join personal room for direct notifications
   socket.join(`${role}_${userId}`);
 
-  // Driver: periodic location push (frontend emits this every ~5 s)
-  socket.on('driver_location', (data) => {
-    io.to('civilians').emit('driver_location_updated', {
-      driverId: userId,
-      ...data,
-    });
+  socket.on('driver_location', async (data = {}, acknowledge = () => {}) => {
+    try {
+      if (role !== 'driver') return acknowledge({ success: false, message: 'Driver access required.' });
+      const longitude = Number(data.longitude);
+      const latitude = Number(data.latitude);
+      if (!Number.isFinite(longitude) || !Number.isFinite(latitude) ||
+          longitude < -180 || longitude > 180 || latitude < -90 || latitude > 90) {
+        return acknowledge({ success: false, message: 'Valid longitude and latitude are required.' });
+      }
+      const driver = await User.findById(userId).select('name ambulanceNumber status');
+      if (!driver || !driver.isVerified) return acknowledge({ success: false, message: 'Driver account unavailable.' });
+      const location = { type: 'Point', coordinates: [longitude, latitude] };
+      await User.updateOne({ _id: userId, role: 'driver' }, { $set: { location, updatedAt: new Date() } });
+      io.to('civilians').emit('driver_location_updated', {
+        driverId: userId, ambulanceNumber: driver.ambulanceNumber,
+        name: driver.name, status: driver.status, location,
+      });
+      acknowledge({ success: true });
+    } catch (_error) {
+      acknowledge({ success: false, message: 'Unable to update location.' });
+    }
   });
 
   socket.on('disconnect', () => {
-    console.log(`🔌 ${role} disconnected: ${userId}`);
+    // Avoid logging phone numbers or other personal information.
   });
 });
 
-// --- Start ---
 const PORT = process.env.PORT || 5000;
-
 connectDB().then(() => {
-  server.listen(PORT, () => {
-    console.log(`\n🚑 Karur Ambulance API running on port ${PORT}`);
-    console.log(`📡 WebSocket server ready`);
-    console.log(`🔧 OTP mode: ${process.env.OTP_MOCK === 'true' ? 'MOCK (dev)' : 'LIVE (Twilio)'}\n`);
-  });
+  server.listen(PORT, () => console.log(`Karur Ambulance API running on port ${PORT}`));
+}).catch((error) => {
+  console.error('API startup failed:', error.message);
+  process.exit(1);
 });
 
 module.exports = { app, io };
