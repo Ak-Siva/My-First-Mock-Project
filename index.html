@@ -336,6 +336,7 @@ const API = {
   rejectAlert: (id) => apiRequest(`/alerts/${encodeURIComponent(id)}/reject`, { method: 'PATCH', body: {} }),
   completeAlert: (id) => apiRequest(`/alerts/${encodeURIComponent(id)}/complete`, { method: 'PATCH', body: {} }),
   updateStatus: (status) => apiRequest('/drivers/status', { method: 'PATCH', body: { status } }),
+  updateLocation: (longitude, latitude) => apiRequest('/drivers/location', { method: 'PATCH', body: { longitude, latitude } }),
   clearSession() { authToken = null; },
 };
 
@@ -626,6 +627,64 @@ function DriverDashboard({ user, onLogout }) {
   const [alerts, setAlerts] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [acceptedAlert, setAcceptedAlert] = useState(null);
+  const [gpsStatus, setGpsStatus] = useState('Waiting for GPS permission');
+
+  // Share the driver's real device location with the backend while on duty.
+  useEffect(() => {
+    if (driverStatus === 'offline') {
+      setGpsStatus('GPS paused while offline');
+      return undefined;
+    }
+    if (!navigator.geolocation) {
+      setGpsStatus('This browser does not support GPS');
+      return undefined;
+    }
+
+    let active = true;
+    let lastSentAt = 0;
+    let sending = false;
+    let lastErrorAt = 0;
+    setGpsStatus('Requesting location permission…');
+
+    const watchId = navigator.geolocation.watchPosition(async (position) => {
+      if (!active) return;
+      const now = Date.now();
+      if (sending || now - lastSentAt < 5000) return;
+      sending = true;
+      const { longitude, latitude } = position.coords;
+      try {
+        const result = await API.updateLocation(longitude, latitude);
+        if (!active) return;
+        if (result.success) {
+          lastSentAt = Date.now();
+          setGpsStatus('Live location sharing · updated just now');
+        } else {
+          setGpsStatus(result.message || 'Could not update location');
+        }
+      } catch (_error) {
+        if (active) setGpsStatus('Location update failed; checking again…');
+      } finally {
+        sending = false;
+      }
+    }, (error) => {
+      if (!active) return;
+      const message = error.code === 1
+        ? 'Location permission denied. Allow location access in browser settings.'
+        : error.code === 3
+          ? 'GPS timed out. Waiting for another location fix…'
+          : 'Unable to read device location.';
+      setGpsStatus(message);
+      if (Date.now() - lastErrorAt > 30000) {
+        lastErrorAt = Date.now();
+        toast.warning('Driver GPS unavailable', message);
+      }
+    }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+
+    return () => {
+      active = false;
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [driverStatus]);
 
   useEffect(() => {
     let active = true;
@@ -720,6 +779,7 @@ function DriverDashboard({ user, onLogout }) {
             <div className="info-row"><span className="label">Ambulance No.</span><span className="tag">{user.ambulanceNumber || 'TN37 XX 0000'}</span></div>
             <div className="info-row"><span className="label">Mobile</span><span className="value">+91 {user.mobile}</span></div>
             <div className="divider" />
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.5 }}>📍 {gpsStatus}</div>
             <div className="sidebar-section-title">Set Status</div>
             <div className="status-controls">
               {['available', 'busy', 'offline'].map(s => (
@@ -812,12 +872,33 @@ function CivilianDashboard({ user, onLogout }) {
     };
     const onRejected = () => toast.warning('Status update', 'A driver could not accept this request.');
     const onCompleted = () => toast.info('Status update', 'The driver marked the request complete.');
+    const onDriverLocation = (event) => {
+      const coords = event.location?.coordinates;
+      if (!event.driverId || !Array.isArray(coords) || coords.length < 2) return;
+      setDrivers(current => current.map(driver =>
+        String(driver._id || driver.id) === String(event.driverId)
+          ? { ...driver, ...event, location: event.location }
+          : driver
+      ));
+    };
+    const onDriverStatus = (event) => {
+      if (!event.driverId) return;
+      setDrivers(current => current.map(driver =>
+        String(driver._id || driver.id) === String(event.driverId)
+          ? { ...driver, status: event.status }
+          : driver
+      ));
+    };
+    socket?.on('driver_location_updated', onDriverLocation);
+    socket?.on('driver_status_updated', onDriverStatus);
     socket?.on('alert_accepted', onAccepted);
     socket?.on('alert_rejected', onRejected);
     socket?.on('alert_completed', onCompleted);
     return () => {
       active = false;
       clearInterval(timer);
+      socket?.off('driver_location_updated', onDriverLocation);
+      socket?.off('driver_status_updated', onDriverStatus);
       socket?.off('alert_accepted', onAccepted);
       socket?.off('alert_rejected', onRejected);
       socket?.off('alert_completed', onCompleted);
