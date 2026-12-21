@@ -1,24 +1,23 @@
-// utils/jwtService.js
-// JWT token generation and verification helpers
-
+// JWT token generation and verification helpers.
 const jwt = require('jsonwebtoken');
 
-const SECRET = process.env.JWT_SECRET || 'fallback_secret_change_in_prod';
-const EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
-
-/**
- * Generate a signed JWT token for an authenticated user.
- */
-const generateToken = (payload) => {
-  return jwt.sign(payload, SECRET, { expiresIn: EXPIRES_IN });
+const getSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || secret.length < 32) {
+    throw new Error('JWT_SECRET must be set to a random value of at least 32 characters.');
+  }
+  return secret;
 };
 
-/**
- * Verify and decode a JWT token.
- * Returns the decoded payload or throws on failure.
- */
-const verifyToken = (token) => {
-  return jwt.verify(token, SECRET);
-};
+const generateToken = (payload) => jwt.sign(payload, getSecret(), {
+  expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+  issuer: 'karur-ambulance-portal',
+  audience: 'karur-ambulance-client',
+});
+
+const verifyToken = (token) => jwt.verify(token, getSecret(), {
+  issuer: 'karur-ambulance-portal',
+  audience: 'karur-ambulance-client',
+});
 
 module.exports = { generateToken, verifyToken };
