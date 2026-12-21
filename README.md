@@ -105,7 +105,7 @@ Create a `.env` file in the backend directory:
 ```env
 PORT=5000
 MONGODB_URI=mongodb://127.0.0.1:27017/karur_ambulance
-JWT_SECRET=replace_with_a_long_random_secret
+JWT_SECRET=replace_with_a_random_secret_at_least_32_characters
 JWT_EXPIRES_IN=7d
 OTP_MOCK=true
 OTP_EXPIRY_MINUTES=10
@@ -123,6 +123,10 @@ TWILIO_PHONE_NUMBER=your_twilio_number
 ```
 
 Keep real credentials in environment variables or your hosting provider's secret manager. Never commit your `.env` file.
+
+**Production configuration:** Set `NODE_ENV=production`, provide a random `JWT_SECRET` of at least 32 characters, set `OTP_MOCK=false`, configure `CLIENT_URL` with your exact frontend origin(s), and supply valid Twilio credentials. The server now refuses to start with missing production secrets or mock OTP mode enabled. Use HTTPS in production.
+
+**After the OTP security update:** OTPs are now stored as bcrypt hashes. Any OTP already stored before this change in a running database is a legacy plaintext record and will be rejected; users should request a fresh OTP after deploying the update.
 
 ### 3. Start the backend
 
