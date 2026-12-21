@@ -547,14 +547,14 @@ function LoginForm({ role, onSuccess, onBack }) {
                 {loading ? <><span className="spinner" /> Sending OTP...</> : 'Send OTP →'}
               </button>
               <div className="mock-note">
-                🔒 A verification code will be sent using the backend's configured OTP delivery service.
+                🧪 DEMO LOGIN — No SMS is sent. Continue and enter the fixed demo code 123456.
               </div>
             </>
           ) : (
             <>
               <div className="form-header">
                 <h2>Enter OTP</h2>
-                <p>6-digit code sent to +91{form.mobile}</p>
+                <p>Demo verification for +91{form.mobile} — no SMS will be sent.</p>
               </div>
               <div className="field">
                 <label>Verification Code</label>
@@ -572,7 +572,7 @@ function LoginForm({ role, onSuccess, onBack }) {
               <button className="btn btn-ghost" onClick={() => { setStep('form'); setOtp(['','','','','','']); }}>
                 ← Change Number
               </button>
-              <div className="mock-note">💡 Demo OTP: <strong>1 2 3 4 5 6</strong></div>
+              <div className="mock-note">🧪 MOCK LOGIN: Enter <strong>1 2 3 4 5 6</strong> to continue. This is a public demo code, not secure authentication.</div>
             </>
           )}
         </div>
