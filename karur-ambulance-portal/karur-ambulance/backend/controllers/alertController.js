@@ -66,9 +66,16 @@ const acceptAlert = async (req, res) => {
     const driver = req.user;
     if (driver.role !== 'driver') return res.status(403).json({ success: false, message: 'Only drivers can accept alerts.' });
     if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid alert ID.' });
-    if (driver.status !== 'available') return res.status(409).json({ success: false, message: 'Driver must be available to accept an alert.' });
+    // Atomically reserve the driver so concurrent requests cannot assign
+    // multiple active alerts to the same driver.
+    const reservedDriver = await User.findOneAndUpdate(
+      { _id: driver._id, role: 'driver', isVerified: true, status: 'available' },
+      { $set: { status: 'busy' } },
+      { new: true }
+    );
+    if (!reservedDriver) return res.status(409).json({ success: false, message: 'Driver is no longer available.' });
 
-    // Atomic transition prevents two drivers from accepting the same pending alert.
+    // Atomically claim only an unassigned pending alert.
     const alert = await Alert.findOneAndUpdate(
       { _id: req.params.id, status: 'pending', driver: null },
       { $set: {
@@ -77,9 +84,10 @@ const acceptAlert = async (req, res) => {
       } },
       { new: true, runValidators: true }
     );
-    if (!alert) return res.status(409).json({ success: false, message: 'Alert is no longer pending or has already been assigned.' });
-
-    await User.updateOne({ _id: driver._id, role: 'driver' }, { $set: { status: 'busy' } });
+    if (!alert) {
+      await User.updateOne({ _id: driver._id, status: 'busy' }, { $set: { status: 'available' } });
+      return res.status(409).json({ success: false, message: 'Alert is no longer pending or has already been assigned.' });
+    }
     driver.status = 'busy';
     req.io?.to(`civilian_${alert.civilian}`).emit('alert_accepted', {
       alertId: alert._id, driverName: driver.name, ambulanceNumber: driver.ambulanceNumber,
