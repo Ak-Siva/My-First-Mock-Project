@@ -237,6 +237,12 @@
 </head>
 <body>
 <div id="root"></div>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+  window.APP_CONFIG = window.APP_CONFIG || {
+    API_BASE_URL: 'https://YOUR-BACKEND.onrender.com'
+  };
+</script>
 <script type="text/babel">
 const { useState, useEffect, useRef, useCallback, createContext, useContext } = React;
 
@@ -280,56 +286,61 @@ const useToast = () => useContext(ToastCtx);
 // In production: replace with real fetch() calls to the Node.js backend.
 // Backend base URL: http://localhost:5000/api
 
-const MOCK_DELAY = 1000;
-const mockDelay = (ms = MOCK_DELAY) => new Promise(r => setTimeout(r, ms));
+// ─── BACKEND API ────────────────────────────────────────────────────────────
+// Set window.APP_CONFIG.API_BASE_URL to the deployed backend origin.
+const API_BASE_URL = (window.APP_CONFIG?.API_BASE_URL || '').replace(/\/$/, '');
+let authToken = null;
 
-// Mock database state (in-memory for demo)
-let mockAlerts = [];
-let mockDrivers = [
-  { id: 'd1', name: 'Murugan K.', ambulanceNumber: 'TN37 AB 1234', status: 'available', x: 47, y: 42 },
-  { id: 'd2', name: 'Rajan S.', ambulanceNumber: 'TN37 CD 5678', status: 'busy', x: 58, y: 55 },
-  { id: 'd3', name: 'Selvam P.', ambulanceNumber: 'TN37 EF 9012', status: 'available', x: 38, y: 61 },
-];
+async function apiRequest(path, options = {}) {
+  if (!API_BASE_URL) {
+    return { success: false, message: 'Backend URL is not configured. Set APP_CONFIG.API_BASE_URL in this file.' };
+  }
+  try {
+    const response = await fetch(`${API_BASE_URL}/api${path}`, {
+      method: options.method || 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) return { success: false, message: data.message || `Request failed (${response.status}).` };
+    return data;
+  } catch (_error) {
+    return { success: false, message: 'Cannot reach the backend. Check the backend URL, deployment status, and CORS settings.' };
+  }
+}
 
 const API = {
-  async sendOTP(data) {
-    await mockDelay();
-    return { success: true, userId: 'mock_' + Date.now(), devOtp: '123456', note: 'Mock OTP: use 123456' };
+  sendOTP: (data) => apiRequest('/auth/send-otp', { method: 'POST', body: data }),
+  async verifyOTP(data) {
+    const result = await apiRequest('/auth/verify-otp', { method: 'POST', body: data });
+    if (result.success && result.token) authToken = result.token;
+    return result;
   },
-  async verifyOTP({ userId, otp }) {
-    await mockDelay(800);
-    if (otp !== '123456') return { success: false, message: 'Invalid OTP. Use 123456 for demo.' };
-    const role = userId.startsWith ? (window._pendingRole || 'civilian') : 'civilian';
-    return {
-      success: true, token: 'mock_token_' + Date.now(),
-      user: { id: userId, name: window._pendingName || 'User', mobile: window._pendingMobile || '9999999999', role: window._pendingRole || 'civilian', ambulanceNumber: window._pendingAmb || null, status: 'available', isVerified: true },
-    };
-  },
-  async getDrivers() {
-    await mockDelay(300);
-    return { success: true, drivers: mockDrivers };
-  },
-  async sendSOS({ longitude, latitude }) {
-    await mockDelay(600);
-    const alert = { id: 'alert_' + Date.now(), status: 'pending', createdAt: new Date().toISOString(), location: { coordinates: [longitude, latitude] } };
-    mockAlerts.unshift(alert);
-    // Simulate driver accepting after 3s
-    setTimeout(() => { window.__simulateAccept && window.__simulateAccept(alert.id); }, 3000);
-    return { success: true, alert };
-  },
-  async acceptAlert(id) {
-    await mockDelay(400);
-    return { success: true, message: 'Alert accepted.' };
-  },
-  async rejectAlert(id) {
-    await mockDelay(400);
-    return { success: true, message: 'Alert rejected.' };
-  },
-  async updateStatus(status) {
-    await mockDelay(300);
-    return { success: true };
-  },
+  getDrivers: () => apiRequest('/drivers'),
+  getAlerts: () => apiRequest('/alerts'),
+  sendSOS: (data) => apiRequest('/alerts', { method: 'POST', body: data }),
+  acceptAlert: (id) => apiRequest(`/alerts/${encodeURIComponent(id)}/accept`, { method: 'PATCH', body: {} }),
+  rejectAlert: (id) => apiRequest(`/alerts/${encodeURIComponent(id)}/reject`, { method: 'PATCH', body: {} }),
+  completeAlert: (id) => apiRequest(`/alerts/${encodeURIComponent(id)}/complete`, { method: 'PATCH', body: {} }),
+  updateStatus: (status) => apiRequest('/drivers/status', { method: 'PATCH', body: { status } }),
+  clearSession() { authToken = null; },
 };
+
+function connectRealtime(token) {
+  if (!window.io || !API_BASE_URL) return null;
+  if (window.__socket) window.__socket.disconnect();
+  window.__socket = window.io(API_BASE_URL, {
+    transports: ['websocket', 'polling'],
+    auth: { token },
+  });
+  window.__socket.on('connect_error', () => {
+    console.warn('Realtime connection unavailable; dashboard API refresh remains available.');
+  });
+  return window.__socket;
+}
 
 // ─── MAP COMPONENT (OpenStreetMap iframe or mock) ───────────────────────────
 function KarurMap({ drivers, userRole, onSOSClick, sosState, userLocation }) {
@@ -370,7 +381,7 @@ function KarurMap({ drivers, userRole, onSOSClick, sosState, userLocation }) {
       </div>
 
       {/* Ambulance markers */}
-      {drivers.map(d => (
+      {drivers.filter(d => Number.isFinite(d.x) && Number.isFinite(d.y)).map(d => (
         <div key={d.id} className="amb-marker" style={{ left: d.x + '%', top: d.y + '%' }}
           onMouseEnter={() => setHovered(d.id)} onMouseLeave={() => setHovered(null)}>
           <div className={`dot ${d.status}`}>🚑</div>
@@ -432,7 +443,7 @@ function LandingPage({ onSelectRole }) {
           </div>
         </div>
         <div style={{ marginTop: 16, textAlign: 'center', fontSize: 12, color: 'var(--text-dim)' }}>
-          Emergency? Call <strong style={{ color: 'var(--red)' }}>108</strong> immediately
+          Prototype only — not an emergency dispatch service. In an emergency, call <strong style={{ color: 'var(--red)' }}>112</strong> or <strong style={{ color: 'var(--red)' }}>108</strong> where available.
         </div>
       </div>
     </div>
@@ -456,10 +467,6 @@ function LoginForm({ role, onSuccess, onBack }) {
     if (isDriver && !form.ambulanceNumber.trim()) return toast.error('Validation', 'Ambulance number is required for drivers.');
 
     setLoading(true);
-    // Store for mock API
-    window._pendingRole = role; window._pendingName = form.name;
-    window._pendingMobile = form.mobile; window._pendingAmb = form.ambulanceNumber;
-
     try {
       const res = await API.sendOTP({ ...form, role });
       if (res.success) {
@@ -470,6 +477,8 @@ function LoginForm({ role, onSuccess, onBack }) {
       } else {
         toast.error('Error', res.message);
       }
+    } catch (error) {
+      toast.error('Connection Error', error.message || 'Could not request an OTP.');
     } finally { setLoading(false); }
   };
 
@@ -498,6 +507,8 @@ function LoginForm({ role, onSuccess, onBack }) {
         setOtp(['', '', '', '', '', '']);
         otpRefs.current[0]?.focus();
       }
+    } catch (error) {
+      toast.error('Connection Error', error.message || 'Could not verify the OTP.');
     } finally { setLoading(false); }
   };
 
@@ -535,7 +546,7 @@ function LoginForm({ role, onSuccess, onBack }) {
                 {loading ? <><span className="spinner" /> Sending OTP...</> : 'Send OTP →'}
               </button>
               <div className="mock-note">
-                🔧 <strong>Demo Mode:</strong> OTP will always be <strong>123456</strong>. No real SMS sent.
+                🔒 A verification code will be sent using the backend's configured OTP delivery service.
               </div>
             </>
           ) : (
@@ -573,47 +584,66 @@ function LoginForm({ role, onSuccess, onBack }) {
 function DriverDashboard({ user, onLogout }) {
   const toast = useToast();
   const [driverStatus, setDriverStatus] = useState(user.status || 'available');
-  const [alerts, setAlerts] = useState([
-    { id: 'a1', civilianName: 'Kavitha M.', civilianMobile: '9876543210', location: { address: 'Near Kovai Rd, Karur' }, createdAt: new Date(Date.now() - 120000).toISOString(), status: 'pending' },
-    { id: 'a2', civilianName: 'Ravi S.', civilianMobile: '8765432109', location: { address: 'Jawahar Bazaar, Karur' }, createdAt: new Date(Date.now() - 360000).toISOString(), status: 'pending' },
-  ]);
-  const [drivers, setDrivers] = useState(mockDrivers);
+  const [alerts, setAlerts] = useState([]);
+  const [drivers, setDrivers] = useState([]);
   const [acceptedAlert, setAcceptedAlert] = useState(null);
 
-  // Simulate incoming SOS
   useEffect(() => {
-    const timer = setTimeout(() => {
-      const newAlert = { id: 'a_live_' + Date.now(), civilianName: 'Priya K.', civilianMobile: '7654321098', location: { address: 'Erode Bypass, Karur' }, createdAt: new Date().toISOString(), status: 'pending' };
-      setAlerts(a => [newAlert, ...a]);
-      toast.error('🆘 New SOS Alert!', `Emergency from ${newAlert.civilianName} — ${newAlert.location.address}`);
-    }, 5000);
-    return () => clearTimeout(timer);
+    let active = true;
+    const load = async () => {
+      const [alertResult, driverResult] = await Promise.all([API.getAlerts(), API.getDrivers()]);
+      if (!active) return;
+      if (alertResult.success) {
+        setAlerts((alertResult.alerts || []).map(a => ({
+          ...a, id: a._id || a.id, location: a.location || {},
+        })));
+      } else toast.error('Alerts unavailable', alertResult.message);
+      if (driverResult.success) setDrivers(driverResult.drivers || []);
+    };
+    load();
+    const socket = window.__socket;
+    const onNewAlert = (a) => {
+      const item = { ...a, id: a.alertId || a._id || a.id, status: 'pending' };
+      setAlerts(current => [item, ...current.filter(x => x.id !== item.id)]);
+      toast.warning('New SOS alert', 'A new request has been received.');
+    };
+    socket?.on('new_sos_alert', onNewAlert);
+    return () => {
+      active = false;
+      socket?.off('new_sos_alert', onNewAlert);
+    };
   }, []);
 
   const handleStatus = async (s) => {
+    const result = await API.updateStatus(s);
+    if (!result.success) return toast.error('Status update failed', result.message);
     setDriverStatus(s);
-    await API.updateStatus(s);
     toast.info('Status Updated', `You are now ${s.toUpperCase()}`);
   };
 
   const handleAccept = async (alert) => {
-    await API.acceptAlert(alert.id);
+    const result = await API.acceptAlert(alert.id);
+    if (!result.success) return toast.error('Could not accept alert', result.message);
     setAlerts(a => a.filter(x => x.id !== alert.id));
-    setAcceptedAlert(alert);
+    setAcceptedAlert({ ...alert, ...(result.alert || {}) });
     setDriverStatus('busy');
-    toast.success('Alert Accepted', `Navigating to ${alert.civilianName}`);
+    toast.success('Alert Accepted', 'The request has been assigned to you.');
   };
 
   const handleReject = async (id) => {
-    await API.rejectAlert(id);
+    const result = await API.rejectAlert(id);
+    if (!result.success) return toast.error('Could not reject alert', result.message);
     setAlerts(a => a.filter(x => x.id !== id));
-    toast.warning('Alert Rejected', 'The civilian will be notified.');
+    toast.info('Alert rejected', 'The request was declined.');
   };
 
-  const handleComplete = () => {
+  const handleComplete = async () => {
+    if (!acceptedAlert?.id) return;
+    const result = await API.completeAlert(acceptedAlert.id);
+    if (!result.success) return toast.error('Could not complete alert', result.message);
     setAcceptedAlert(null);
     setDriverStatus('available');
-    toast.success('Case Completed', 'You are now available for new alerts.');
+    toast.success('Case Completed', 'The assignment was marked complete.');
   };
 
   const timeAgo = (iso) => {
@@ -719,13 +749,37 @@ function CivilianDashboard({ user, onLogout }) {
   const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
-    API.getDrivers().then(r => {
-      if (r.success) setDrivers(r.drivers);
+    let active = true;
+    const loadDrivers = async () => {
+      const result = await API.getDrivers();
+      if (!active) return;
+      if (result.success) setDrivers(result.drivers || []);
+      else toast.error('Driver list unavailable', result.message);
       setLoadingDrivers(false);
-    });
-    // Refresh every 10s
-    const t = setInterval(() => API.getDrivers().then(r => r.success && setDrivers(r.drivers)), 10000);
-    return () => clearInterval(t);
+    };
+    loadDrivers();
+    const timer = setInterval(loadDrivers, 15000);
+    const socket = window.__socket;
+    const onAccepted = (event) => {
+      setSosState('accepted');
+      setAlertInfo(prev => prev ? {
+        ...prev, driverName: event.driverName,
+        ambulanceNumber: event.ambulanceNumber, message: event.message,
+      } : prev);
+      toast.success('Status update', 'A driver accepted the request.');
+    };
+    const onRejected = () => toast.warning('Status update', 'A driver could not accept this request.');
+    const onCompleted = () => toast.info('Status update', 'The driver marked the request complete.');
+    socket?.on('alert_accepted', onAccepted);
+    socket?.on('alert_rejected', onRejected);
+    socket?.on('alert_completed', onCompleted);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      socket?.off('alert_accepted', onAccepted);
+      socket?.off('alert_rejected', onRejected);
+      socket?.off('alert_completed', onCompleted);
+    };
   }, []);
 
   // Cooldown timer
@@ -735,39 +789,38 @@ function CivilianDashboard({ user, onLogout }) {
     return () => clearInterval(t);
   }, [cooldown]);
 
-  // Simulate driver accepting (mock WebSocket)
-  window.__simulateAccept = (alertId) => {
-    setSosState('accepted');
-    setAlertInfo(prev => prev ? { ...prev, driverName: 'Murugan K.', ambulanceNumber: 'TN37 AB 1234', message: '🚑 Ambulance is on the way! Please clear the path.' } : prev);
-    toast.success('Help is Coming!', 'A driver has accepted your SOS alert!');
-  };
+
 
   const handleSOS = async () => {
     if (sosState !== 'idle' || cooldown > 0) return;
     setSosState('sending');
     try {
-      // Use mock coords near Karur center
-      const res = await API.sendSOS({ longitude: 78.0766, latitude: 10.9601 });
+      const position = await new Promise((resolve, reject) => {
+        if (!navigator.geolocation) return reject(new Error('Location is not supported by this browser.'));
+        navigator.geolocation.getCurrentPosition(resolve, () => reject(new Error('Location permission is required to submit this demo request.')), {
+          enableHighAccuracy: true, timeout: 10000, maximumAge: 30000,
+        });
+      });
+      const res = await API.sendSOS({
+        longitude: position.coords.longitude,
+        latitude: position.coords.latitude,
+      });
       if (res.success) {
         setSosState('sent');
         setAlertInfo({ id: res.alert.id, sentAt: new Date().toISOString() });
         setCooldown(120); // 2 minute cooldown
-        toast.error('🆘 SOS Sent!', 'Emergency alert sent to all nearby drivers');
+        toast.warning('Demo request submitted', 'This prototype is not monitored by emergency services. For real emergencies, call 112 or 108 where available.');
       } else {
         setSosState('idle');
         toast.error('Failed', res.message || 'Could not send alert. Try again.');
       }
-    } catch {
+    } catch (error) {
       setSosState('idle');
-      toast.error('Error', 'Network error. Check your connection.');
+      toast.error('Request not submitted', error.message || 'Check location permission and backend connection.');
     }
   };
 
-  const handleCancel = () => {
-    setSosState('idle');
-    setAlertInfo(null);
-    toast.info('Alert Cancelled', 'Your SOS has been cancelled.');
-  };
+
 
   const available = drivers.filter(d => d.status === 'available').length;
   const busy = drivers.filter(d => d.status === 'busy').length;
@@ -810,7 +863,7 @@ function CivilianDashboard({ user, onLogout }) {
                   <strong style={{ fontSize: 13 }}>Alert Sent!</strong>
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Waiting for a driver to accept... <span className="spinner" style={{ width: 12, height: 12, verticalAlign: 'middle' }} /></div>
-                <button className="btn btn-ghost btn-sm" style={{ marginTop: 10 }} onClick={handleCancel}>Cancel Alert</button>
+                <div style={{ fontSize: 11, marginTop: 8, color: 'var(--text-dim)' }}>If this is a real emergency, contact official emergency services directly.</div>
               </div>
             )}
 
@@ -888,10 +941,14 @@ function App() {
   const handleSelectRole = (r) => { setRole(r); setScreen('login'); };
   const handleLogin = (u, token) => {
     setUser(u);
-    // In production: localStorage.setItem('token', token);
+    connectRealtime(token);
     setScreen('dashboard');
   };
-  const handleLogout = () => { setUser(null); setRole(null); setScreen('landing'); };
+  const handleLogout = () => {
+    if (window.__socket) { window.__socket.disconnect(); window.__socket = null; }
+    API.clearSession();
+    setUser(null); setRole(null); setScreen('landing');
+  };
 
   return (
     <div className="app">
