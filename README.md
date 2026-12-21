@@ -150,6 +150,18 @@ npx serve frontend
 
 Configure the frontend API and Socket.IO connection URLs to match your local backend before testing end-to-end flows.
 
+## Connect the frontend to the backend
+
+The root `index.html` now uses the backend API instead of the in-memory mock API.
+
+1. Deploy the backend first and copy its public HTTPS origin (for example, `https://your-service.onrender.com`).
+2. In the root `index.html`, set `window.APP_CONFIG.API_BASE_URL` to that origin, without a trailing slash.
+3. Configure the backend `CLIENT_URL` to the exact origin serving this frontend.
+4. Configure `JWT_SECRET`, `MONGODB_URI`, and live SMS credentials on the backend host. Keep `OTP_MOCK=false` in production.
+5. Redeploy the frontend and test with non-emergency test accounts and data only.
+
+The frontend loads the Socket.IO browser client from a CDN. Real-time updates require the backend URL to be configured and the backend to be running. The visual map remains a mock map; the current frontend does not display verified live ambulance positions.
+
 ## API overview
 
 All API routes use the `/api` prefix.
