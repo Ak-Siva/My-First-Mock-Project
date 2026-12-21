@@ -596,9 +596,12 @@ function DriverDashboard({ user, onLogout }) {
       const [alertResult, driverResult] = await Promise.all([API.getAlerts(), API.getDrivers()]);
       if (!active) return;
       if (alertResult.success) {
-        setAlerts((alertResult.alerts || []).map(a => ({
+        const items = (alertResult.alerts || []).map(a => ({
           ...a, id: a._id || a.id, location: a.location || {},
-        })));
+        }));
+        const activeAssignment = items.find(a => a.status === 'accepted' && String(a.driver) === String(user.id));
+        setAcceptedAlert(activeAssignment || null);
+        setAlerts(items.filter(a => a.status === 'pending'));
       } else toast.error('Alerts unavailable', alertResult.message);
       if (driverResult.success) setDrivers(driverResult.drivers || []);
     };
