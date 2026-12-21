@@ -46,7 +46,14 @@ userSchema.methods.verifyOTP = async function (inputCode) {
   if (!this.otp || !this.otp.code) return { valid: false, reason: 'No OTP generated' };
   if (!this.otp.expiresAt || this.otp.expiresAt.getTime() < Date.now()) return { valid: false, reason: 'OTP expired' };
   if (this.otp.attempts >= 5) return { valid: false, reason: 'Too many attempts' };
-  const matches = await bcrypt.compare(String(inputCode), this.otp.code);
+  let matches = false;
+  try {
+    matches = await bcrypt.compare(String(inputCode), this.otp.code);
+  } catch (_error) {
+    // Old plaintext OTP records from before the hash migration are rejected safely.
+    this.otp = undefined;
+    return { valid: false, reason: 'OTP expired. Please request a new code.' };
+  }
   if (!matches) {
     this.otp.attempts += 1;
     return { valid: false, reason: 'Invalid OTP' };
