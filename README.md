@@ -1,241 +1,222 @@
-# 🚑 Karur Emergency Ambulance Portal
+# Karur Emergency Ambulance Portal
 
-A real-time emergency ambulance coordination platform for Karur, Tamil Nadu — connecting civilians and ambulance drivers efficiently via WebSockets, OTP authentication, and live map tracking.
+A prototype ambulance-coordination web application designed around a simple goal: help civilians raise an SOS request and allow ambulance drivers to receive and respond to alerts.
 
----
+The project explores role-based access, OTP sign-in, REST APIs, live event updates with Socket.IO, driver availability, and location sharing.
 
-## 📁 Folder Structure
+> **Prototype notice:** This repository is an educational/demo project, not an operational emergency-response service. It is not connected to an officially verified ambulance dispatch network. Do not rely on it for emergencies. In India, call **112** for emergency assistance or **108** for ambulance services where available.
 
+## Project at a glance
+
+| Area | Current implementation |
+| --- | --- |
+| User roles | Civilian and ambulance driver |
+| Backend | Node.js, Express |
+| Database | MongoDB with Mongoose |
+| Authentication | OTP verification and JWT |
+| Real-time layer | Socket.IO |
+| SMS | Mock mode or Twilio integration |
+| Map display | Mock SVG map in the frontend |
+| API | REST endpoints under `/api` |
+
+## Core workflow
+
+1. A civilian or driver enters their details and requests an OTP.
+2. The backend creates or retrieves the user and generates an OTP.
+3. The OTP is delivered through the configured mock or SMS mode.
+4. After successful verification, the backend issues a JWT.
+5. Authenticated users connect to Socket.IO.
+6. A civilian can create an SOS alert; drivers can receive and respond to alerts.
+7. Driver location and alert status updates can be broadcast to connected clients.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A[Frontend - HTML / React UI] -->|HTTP REST| B[Express API]
+    A <-->|Socket.IO| C[Real-time events]
+    B --> D[MongoDB / Mongoose]
+    B --> E[OTP service]
+    E --> F[Mock SMS]
+    E --> G[Twilio SMS]
+    B --> H[JWT authentication]
+    C --> B
 ```
-karur-ambulance/
-├── backend/
-│   ├── config/
-│   │   └── database.js          # MongoDB connection
-│   ├── controllers/
-│   │   ├── authController.js    # OTP send/verify, login
-│   │   ├── alertController.js   # SOS alert lifecycle
-│   │   └── driverController.js  # Location, status, fleet
-│   ├── middleware/
-│   │   └── auth.js              # JWT protect + role guard
-│   ├── models/
-│   │   ├── User.js              # Civilians & drivers schema
-│   │   └── Alert.js             # SOS alert schema
-│   ├── routes/
-│   │   ├── authRoutes.js
-│   │   ├── alertRoutes.js
-│   │   └── driverRoutes.js
-│   ├── utils/
-│   │   ├── smsService.js        # Twilio / mock OTP sender
-│   │   └── jwtService.js        # Token generation/verification
-│   ├── server.js                # Express + Socket.io entry point
-│   ├── package.json
-│   └── .env.example
-│
+
+## Repository structure
+
+```text
+.
+├── README.md
+├── index.html                  # Root-level frontend entry
 ├── frontend/
-│   └── index.html               # Complete React SPA (self-contained)
-│
-└── README.md
+│   └── index.html              # Frontend application
+└── karur-ambulance-portal/
+    └── karur-ambulance/
+        ├── backend/
+        │   ├── config/
+        │   ├── controllers/
+        │   ├── middleware/
+        │   ├── models/
+        │   ├── routes/
+        │   ├── utils/
+        │   ├── package.json
+        │   └── server.js
+        └── README.md
 ```
 
----
+The backend source is inside `karur-ambulance-portal/karur-ambulance/backend`. The frontend is provided as a self-contained HTML application in `frontend/index.html`; the repository also contains a root-level `index.html`.
 
-## ⚡ Quick Start
+## Tech stack
 
-### Prerequisites
-- Node.js 18+
-- MongoDB 6+ (local or Atlas)
-- npm or yarn
+- **Frontend:** HTML, CSS, JavaScript, React UI
+- **Backend:** Node.js, Express
+- **Database:** MongoDB, Mongoose
+- **Real-time communication:** Socket.IO
+- **Authentication:** JSON Web Tokens (JWT)
+- **OTP delivery:** Mock sender / Twilio
+- **Security middleware:** CORS, bcryptjs, express-rate-limit
 
----
+## Run locally
 
-### Backend Setup
+### Requirements
+
+- Node.js 18 or later
+- npm
+- MongoDB local instance or MongoDB Atlas
+- Twilio credentials only if you want to test live SMS delivery
+
+### 1. Clone the repository
 
 ```bash
-cd backend
-
-# 1. Install dependencies
-npm install
-
-# 2. Configure environment
-cp .env.example .env
-# Edit .env — set MONGODB_URI, JWT_SECRET, and optionally Twilio keys
-
-# 3. Start development server
-npm run dev
-# → API running at http://localhost:5000
-# → WebSocket server ready
+git clone https://github.com/Ak-Siva/My-First-Mock-Project.git
+cd My-First-Mock-Project
 ```
 
-**Default .env values for local dev:**
+### 2. Configure the backend
+
+```bash
+cd karur-ambulance-portal/karur-ambulance/backend
+npm install
+```
+
+Create a `.env` file in the backend directory:
+
 ```env
 PORT=5000
-MONGODB_URI=mongodb://localhost:27017/karur_ambulance
-JWT_SECRET=change_this_to_a_random_32_char_string
-OTP_MOCK=true       # Use 123456 as OTP, no real SMS
+MONGODB_URI=mongodb://127.0.0.1:27017/karur_ambulance
+JWT_SECRET=replace_with_a_long_random_secret
+JWT_EXPIRES_IN=7d
+OTP_MOCK=true
+OTP_EXPIRY_MINUTES=10
+CLIENT_URL=http://localhost:3000
 ```
 
----
+For mock development, keep `OTP_MOCK=true`. The mock OTP is `123456` and is also exposed in the development API response. **Never use mock OTP mode in a deployed environment.**
 
-### Frontend Setup
+To use Twilio instead, set `OTP_MOCK=false` and configure these environment variables:
 
-The frontend is a **single self-contained HTML file** — no build step needed for development.
-
-```bash
-# Option 1: Open directly in browser
-open frontend/index.html
-
-# Option 2: Serve with any static server
-npx serve frontend/
-# or
-python3 -m http.server 3000 --directory frontend/
-```
-
-> For production, build with Create React App or Vite by extracting the JSX into proper `.jsx` files.
-
----
-
-## 🔌 API Endpoints
-
-### Auth
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/auth/send-otp` | Send OTP to mobile (mock: always 123456) |
-| POST | `/api/auth/verify-otp` | Verify OTP, get JWT token |
-| GET | `/api/auth/me` | Get current user profile |
-
-### Alerts (SOS)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| POST | `/api/alerts` | Send SOS (civilians only, rate-limited) |
-| GET | `/api/alerts` | Driver: pending alerts / Civilian: own history |
-| PATCH | `/api/alerts/:id/accept` | Driver accepts alert |
-| PATCH | `/api/alerts/:id/reject` | Driver rejects alert |
-| PATCH | `/api/alerts/:id/complete` | Driver marks as complete |
-
-### Drivers
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/drivers` | List all active drivers (for map) |
-| PATCH | `/api/drivers/location` | Update GPS coordinates |
-| PATCH | `/api/drivers/status` | Update availability status |
-
----
-
-## 🔄 WebSocket Events
-
-**Server → Client:**
-| Event | Room | Payload |
-|-------|------|---------|
-| `new_sos_alert` | `drivers` | Alert details + civilian location |
-| `alert_accepted` | `civilian_<id>` | Driver info + ETA message |
-| `alert_rejected` | `civilian_<id>` | Status update |
-| `alert_completed` | `civilian_<id>` | Completion notification |
-| `driver_location_updated` | `civilians` | Driver GPS update |
-| `driver_status_updated` | `civilians` | Driver availability change |
-
-**Client → Server:**
-| Event | Description |
-|-------|-------------|
-| `driver_location` | Driver pushes GPS update (every 5s) |
-
----
-
-## 📱 OTP Integration (SMS)
-
-### Mock Mode (Default)
-- Set `OTP_MOCK=true` in `.env`
-- OTP is always **123456**
-- Logged to server console
-
-### Production Mode (Twilio)
-1. Create a [Twilio account](https://www.twilio.com)
-2. Get Account SID, Auth Token, and a phone number
-3. Set in `.env`:
 ```env
-OTP_MOCK=false
-TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxx
+TWILIO_ACCOUNT_SID=your_account_sid
 TWILIO_AUTH_TOKEN=your_auth_token
-TWILIO_PHONE_NUMBER=+1234567890
+TWILIO_PHONE_NUMBER=your_twilio_number
 ```
 
----
+Keep real credentials in environment variables or your hosting provider's secret manager. Never commit your `.env` file.
 
-## 🗺 Map Integration
+### 3. Start the backend
 
-The frontend currently uses a **mock SVG map** centered on Karur (10.9601°N, 78.0766°E).
-
-### To integrate real maps:
-
-**Option 1 — Google Maps:**
-```html
-<script src="https://maps.googleapis.com/maps/api/js?key=YOUR_KEY"></script>
-```
-Replace `KarurMap` component with a `<div id="map">` and initialize:
-```js
-const map = new google.maps.Map(document.getElementById('map'), {
-  center: { lat: 10.9601, lng: 78.0766 },
-  zoom: 14,
-});
-```
-
-**Option 2 — Leaflet (OpenStreetMap, free):**
 ```bash
-npm install leaflet react-leaflet
-```
-```jsx
-import { MapContainer, TileLayer, Marker } from 'react-leaflet';
-<MapContainer center={[10.9601, 78.0766]} zoom={14}>
-  <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-</MapContainer>
+npm run dev
 ```
 
----
+The API listens on the configured port (default: `5000`). A health endpoint is available at:
 
-## 🔐 Security Features
+```text
+http://localhost:5000/health
+```
 
-| Feature | Implementation |
-|---------|---------------|
-| OTP Verification | Mandatory for all users before access |
-| JWT Auth | HS256 signed tokens, 7-day expiry |
-| Role-based Access | Drivers cannot send SOS; civilians cannot accept alerts |
-| OTP Rate Limiting | Max 5 OTP requests per 15 min per IP |
-| Alert Rate Limiting | Max 1 SOS per 2 minutes per verified user |
-| OTP Expiry | 10-minute window, 5 attempt limit |
-| Input Validation | Mobile regex, role enum, required field checks |
+### 4. Open the frontend
 
----
+Open `frontend/index.html` in a browser, or serve the frontend directory with a local static server:
 
-## 🚀 Production Deployment
-
-### Backend (Node.js)
 ```bash
-# Deploy to Railway, Render, or EC2
-# Set NODE_ENV=production
-# Use MongoDB Atlas for database
-# Enable real Twilio SMS (OTP_MOCK=false)
+npx serve frontend
 ```
 
-### Frontend
-```bash
-# Extract JSX to React + Vite project
-npm create vite@latest karur-frontend -- --template react
-# Copy components, deploy to Vercel or Netlify
-```
+Configure the frontend API and Socket.IO connection URLs to match your local backend before testing end-to-end flows.
+
+## API overview
+
+All API routes use the `/api` prefix.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/api/auth/send-otp` | Create/find a user and request an OTP |
+| POST | `/api/auth/verify-otp` | Verify OTP and receive a JWT |
+| GET | `/api/auth/me` | Get the authenticated user's profile |
+| POST | `/api/alerts` | Create an SOS alert |
+| GET | `/api/alerts` | Retrieve alerts visible to the user |
+| PATCH | `/api/alerts/:id/accept` | Accept an alert |
+| PATCH | `/api/alerts/:id/reject` | Reject an alert |
+| PATCH | `/api/alerts/:id/complete` | Mark an alert complete |
+| GET | `/api/drivers` | Retrieve active drivers |
+| PATCH | `/api/drivers/location` | Update driver location |
+| PATCH | `/api/drivers/status` | Update driver availability |
+
+Protected endpoints require the authentication token expected by the backend middleware. See the route and middleware source for the current request requirements.
+
+## Real-time events
+
+The Socket.IO server authenticates connections with a JWT and places connected clients into role-specific and personal rooms.
+
+| Event | Direction | Purpose |
+| --- | --- | --- |
+| `driver_location` | Client → server | Driver sends a location update |
+| `new_sos_alert` | Server → drivers | Notify drivers about a new SOS |
+| `alert_accepted` | Server → civilian | Notify civilian that an alert was accepted |
+| `alert_rejected` | Server → civilian | Notify civilian about rejection |
+| `alert_completed` | Server → civilian | Notify civilian about completion |
+| `driver_location_updated` | Server → civilians | Broadcast driver location |
+| `driver_status_updated` | Server → civilians | Broadcast driver availability |
+
+## Demo notes
+
+- Mock OTP mode uses the fixed code `123456`.
+- The frontend map is currently a mock SVG visualization, not a live map or verified GPS dispatch map.
+- Use test data only. Do not enter real patient information or sensitive personal data.
+- A successful local run does not establish production readiness or emergency-service reliability.
+
+## Security and production checklist
+
+Before any real-world pilot, the implementation needs an independent security and operational review. In particular:
+
+- Replace all development defaults; require a strong, environment-provided JWT secret.
+- Ensure mock OTP mode is disabled outside local development.
+- Review OTP generation, storage, expiry, attempt limits, and abuse prevention.
+- Verify authorization for every civilian/driver action and every Socket.IO event.
+- Validate and constrain location payloads; do not trust client-supplied identity or role data.
+- Configure strict CORS origins, HTTPS, logging, monitoring, backups, and incident response.
+- Add tests for authentication, alert ownership, role permissions, rate limits, and failure cases.
+- Integrate only verified dispatch partners and validated map/location services before any operational use.
+
+## Roadmap
+
+- [ ] Replace the mock map with a properly configured map provider.
+- [ ] Add automated backend tests and API documentation.
+- [ ] Add frontend screenshots and a recorded demo.
+- [ ] Add deployment instructions and environment-specific configuration.
+- [ ] Complete security, privacy, accessibility, and reliability reviews.
+
+## Contributing
+
+Issues and pull requests are welcome. For substantial changes, open an issue first to describe the proposed improvement.
+
+## License
+
+No license is currently specified. Unless a license is added, the repository's code is not automatically granted permission for reuse or redistribution.
 
 ---
 
-## 🧪 Demo Flow
-
-1. **Open** `frontend/index.html` in browser
-2. **Driver Login:** Click "Ambulance Driver" → fill name/mobile/ambulance no. → OTP `123456`
-3. **Civilian Login:** Open in another tab → "Civilian" → fill name/mobile → OTP `123456`
-4. **As Civilian:** Click the red SOS button — alert broadcasts to all drivers
-5. **As Driver:** See incoming SOS in sidebar → Accept → civilian gets notification
-
----
-
-## 📞 Emergency Contacts (Karur)
-- Ambulance: **108**
-- Police: **100**  
-- Fire: **101**
-- Karur Govt. Hospital: **04324-220225**
+**Maintainer:** [Ak-Siva](https://github.com/Ak-Siva)  
+**Project:** Karur Emergency Ambulance Portal
