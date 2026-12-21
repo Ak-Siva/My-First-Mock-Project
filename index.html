@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Karur Emergency Ambulance Portal</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
   <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     :root {
       --red: #e63946;
@@ -131,8 +133,15 @@
     .sidebar-section { padding: 16px; border-bottom: 1px solid var(--border); }
     .sidebar-section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-dim); margin-bottom: 12px; }
 
-    /* ── MAP MOCK ── */
-    .map-mock { width: 100%; height: 100%; background: #0e1520; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    /* ── REAL OPENSTREETMAP ── */
+    .map-mock { width: 100%; height: 100%; min-height: 420px; background: #0e1520; position: relative; overflow: hidden; }
+    .real-map-canvas { position: absolute; inset: 0; z-index: 1; }
+    .map-overlay { position: absolute; z-index: 500; top: 12px; left: 12px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .map-control { border: 1px solid rgba(255,255,255,.18); background: rgba(12,16,24,.92); color: #fff; border-radius: 8px; padding: 8px 11px; font: 600 12px var(--font-body); cursor: pointer; }
+    .map-control:hover { background: #202938; }
+    .map-status { color: #fff; background: rgba(12,16,24,.88); border-radius: 7px; padding: 7px 10px; font-size: 11px; }
+    .leaflet-container { width: 100%; height: 100%; background: #dce4e8; font-family: var(--font-body); }
+    .leaflet-control-attribution { font-size: 10px !important; }
     .map-grid-lines { position: absolute; inset: 0; background-image: linear-gradient(rgba(255,255,255,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.04) 1px, transparent 1px); background-size: 40px 40px; }
     .map-roads { position: absolute; inset: 0; }
     .map-label { position: absolute; font-size: 11px; color: var(--text-muted); font-weight: 600; white-space: nowrap; }
@@ -344,70 +353,92 @@ function connectRealtime(token) {
 }
 
 // ─── MAP COMPONENT (OpenStreetMap iframe or mock) ───────────────────────────
-function KarurMap({ drivers, userRole, onSOSClick, sosState, userLocation }) {
-  const [hovered, setHovered] = useState(null);
+function KarurMap({ drivers = [], userRole, onSOSClick, sosState, userLocation }) {
+  const mapElement = useRef(null);
+  const mapInstance = useRef(null);
+  const markerLayer = useRef(null);
+  const userMarker = useRef(null);
+  const [locationMessage, setLocationMessage] = useState('Showing Karur, Tamil Nadu');
 
-  // Karur city landmarks positions (as % on the mock map)
-  const landmarks = [
-    { label: 'Karur Town', x: 50, y: 50 },
-    { label: 'Govt. Hospital', x: 44, y: 38 },
-    { label: 'Bus Stand', x: 56, y: 44 },
-    { label: 'Collectorate', x: 48, y: 58 },
-  ];
+  useEffect(() => {
+    if (!mapElement.current || !window.L || mapInstance.current) return;
+    const map = window.L.map(mapElement.current, { zoomControl: true }).setView([10.9601, 78.0766], 14);
+    window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
+    }).addTo(map);
+    markerLayer.current = window.L.layerGroup().addTo(map);
+    mapInstance.current = map;
+    const resizeTimer = setTimeout(() => map.invalidateSize(), 250);
+    return () => {
+      clearTimeout(resizeTimer);
+      map.remove();
+      mapInstance.current = null;
+      markerLayer.current = null;
+      userMarker.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapInstance.current;
+    const layer = markerLayer.current;
+    if (!map || !layer || !window.L) return;
+    layer.clearLayers();
+    let mappedDrivers = 0;
+    drivers.forEach((driver) => {
+      const lat = Number(driver.latitude ?? driver.location?.latitude ?? driver.location?.lat);
+      const lng = Number(driver.longitude ?? driver.location?.longitude ?? driver.location?.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+      const color = driver.status === 'available' ? '#2d9d6b' : '#f4a261';
+      const icon = window.L.divIcon({
+        className: '',
+        html: '<div style="background:'+color+';border:2px solid white;border-radius:18px;padding:5px 7px;color:white;font-size:16px;box-shadow:0 2px 8px #0008">🚑</div>',
+        iconSize: [38, 34], iconAnchor: [19, 17]
+      });
+      window.L.marker([lat, lng], { icon }).bindPopup(
+        '<strong>' + String(driver.ambulanceNumber || 'Ambulance') + '</strong><br>' +
+        String(driver.name || 'Driver') + '<br>Status: ' + String(driver.status || 'unknown')
+      ).addTo(layer);
+      mappedDrivers++;
+    });
+    if (mappedDrivers === 0) setLocationMessage('Karur map loaded · Driver GPS locations are not available yet');
+    else setLocationMessage('Karur map loaded · ' + mappedDrivers + ' driver GPS marker(s)');
+  }, [drivers]);
+
+  const locateMe = () => {
+    if (!navigator.geolocation) {
+      setLocationMessage('Location is not supported by this browser.');
+      return;
+    }
+    setLocationMessage('Finding your location…');
+    navigator.geolocation.getCurrentPosition((position) => {
+      const { latitude, longitude } = position.coords;
+      const map = mapInstance.current;
+      if (!map || !window.L) return;
+      if (userMarker.current) map.removeLayer(userMarker.current);
+      const icon = window.L.divIcon({
+        className: '',
+        html: '<div style="width:18px;height:18px;background:#2878ff;border:3px solid white;border-radius:50%;box-shadow:0 0 0 7px #2878ff44"></div>',
+        iconSize: [18, 18], iconAnchor: [9, 9]
+      });
+      userMarker.current = window.L.marker([latitude, longitude], { icon })
+        .bindPopup('Your current location (from this device)').addTo(map).openPopup();
+      map.setView([latitude, longitude], 16);
+      setLocationMessage('Your device location is shown on the map.');
+    }, () => setLocationMessage('Location permission denied or unavailable. You can still explore the map.'), {
+      enableHighAccuracy: true, timeout: 10000, maximumAge: 30000
+    });
+  };
 
   return (
     <div className="map-mock">
-      <div className="map-grid-lines" />
-      {/* SVG roads */}
-      <svg style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0.18 }}>
-        <line x1="0%" y1="50%" x2="100%" y2="50%" stroke="#6678a0" strokeWidth="3" />
-        <line x1="50%" y1="0%" x2="50%" y2="100%" stroke="#6678a0" strokeWidth="3" />
-        <line x1="20%" y1="20%" x2="80%" y2="80%" stroke="#4a5580" strokeWidth="1.5" />
-        <line x1="80%" y1="20%" x2="20%" y2="80%" stroke="#4a5580" strokeWidth="1.5" />
-        <ellipse cx="50%" cy="50%" rx="15%" ry="12%" stroke="#6678a0" strokeWidth="1.5" fill="none" />
-        <line x1="30%" y1="0%" x2="70%" y2="100%" stroke="#4a5580" strokeWidth="1" strokeDasharray="4,4" />
-      </svg>
-
-      {/* Landmark labels */}
-      {landmarks.map(l => (
-        <div key={l.label} className="map-label" style={{ left: l.x + '%', top: l.y + '%', transform: 'translate(-50%,-50%)' }}>
-          {l.label}
-        </div>
-      ))}
-
-      {/* Karur center marker */}
-      <div className="map-center-marker">
-        <div className="map-pulse" />
-        <div className="map-center-label">📍 Karur, TN</div>
+      <div ref={mapElement} className="real-map-canvas" aria-label="Interactive OpenStreetMap centered on Karur, Tamil Nadu" />
+      <div className="map-overlay">
+        <button className="map-control" onClick={locateMe}>◎ Locate me</button>
+        <span className="map-status">{locationMessage}</span>
       </div>
-
-      {/* Ambulance markers */}
-      {drivers.filter(d => Number.isFinite(d.x) && Number.isFinite(d.y)).map(d => (
-        <div key={d.id} className="amb-marker" style={{ left: d.x + '%', top: d.y + '%' }}
-          onMouseEnter={() => setHovered(d.id)} onMouseLeave={() => setHovered(null)}>
-          <div className={`dot ${d.status}`}>🚑</div>
-          <div className="tooltip">
-            <strong>{d.ambulanceNumber}</strong><br/>{d.name}<br/>
-            <span style={{ color: d.status === 'available' ? 'var(--green-light)' : 'var(--amber)' }}>{d.status.toUpperCase()}</span>
-          </div>
-        </div>
-      ))}
-
-      {/* User location (civilian) */}
-      {userRole === 'civilian' && userLocation && (
-        <div style={{ position: 'absolute', left: '50%', top: '53%', transform: 'translate(-50%,-50%)' }}>
-          <div style={{ width: 14, height: 14, background: '#4488ff', borderRadius: '50%', border: '2px solid #fff', boxShadow: '0 0 10px #4488ff' }} />
-        </div>
-      )}
-
-      {/* Map attribution */}
-      <div style={{ position: 'absolute', bottom: 8, right: 8, fontSize: 10, color: 'var(--text-dim)', background: 'rgba(0,0,0,0.5)', padding: '2px 6px', borderRadius: 4 }}>
-        Karur, Tamil Nadu 📍 10.9601°N 78.0766°E
-      </div>
-
-      {/* Integrate real map note */}
-      <div style={{ position: 'absolute', top: 8, left: 8, fontSize: 10, color: 'var(--text-dim)', background: 'rgba(0,0,0,0.6)', padding: '3px 8px', borderRadius: 4, border: '1px solid var(--border)' }}>
-        🗺 Mock Map — Replace with Google Maps / Leaflet
+      <div style={{ position:'absolute', zIndex:500, bottom:12, left:12, maxWidth:330, background:'rgba(12,16,24,.9)', color:'#fff', padding:'8px 10px', borderRadius:7, fontSize:10 }}>
+        Map data © OpenStreetMap contributors. Demo map only; ambulance markers appear only when real GPS coordinates are supplied by the backend.
       </div>
     </div>
   );
