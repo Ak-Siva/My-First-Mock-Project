@@ -28,9 +28,8 @@ const sendOTPHandler = async (req, res) => {
     if (!smsResult.success) return res.status(502).json({ success: false, message: 'Failed to send OTP. Please try again.' });
 
     const response = { success: true, message: `OTP sent to +91${mobile}`, userId: user._id };
-    if (process.env.OTP_MOCK === 'true' && process.env.NODE_ENV !== 'production') {
-      response.devOtp = otp;
-      response.note = 'Local development mock OTP only.';
+    if (process.env.OTP_MOCK === 'true') {
+      response.note = 'DEMO MODE: No SMS is sent. Enter the fixed demo code 123456.';
     }
     return res.status(200).json(response);
   } catch (error) {
