@@ -56,7 +56,7 @@ const getAlerts = async (req, res) => {
         ? { $or: [{ status: 'pending' }, { status: 'accepted', driver: req.user._id }] }
         : null;
     if (!query) return res.status(403).json({ success: false, message: 'Role not authorized.' });
-    const alerts = await Alert.find(query).sort({ createdAt: -1 }).limit(50).lean();
+    const alerts = await Alert.find(query).select(req.user.role === 'driver' ? '-civilianMobile' : '').sort({ createdAt: -1 }).limit(50).lean();
     return res.status(200).json({ success: true, alerts });
   } catch (_error) {
     return res.status(500).json({ success: false, message: 'Server error.' });
