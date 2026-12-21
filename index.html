@@ -386,9 +386,16 @@ function KarurMap({ drivers = [], userRole, onSOSClick, sosState, userLocation }
     layer.clearLayers();
     let mappedDrivers = 0;
     drivers.forEach((driver) => {
-      const lat = Number(driver.latitude ?? driver.location?.latitude ?? driver.location?.lat);
-      const lng = Number(driver.longitude ?? driver.location?.longitude ?? driver.location?.lng);
+      const coords = driver.location?.coordinates;
+      const hasGeoJSON = Array.isArray(coords) && coords.length >= 2;
+      const rawLat = driver.latitude ?? driver.location?.latitude ?? driver.location?.lat ?? (hasGeoJSON ? coords[1] : undefined);
+      const rawLng = driver.longitude ?? driver.location?.longitude ?? driver.location?.lng ?? (hasGeoJSON ? coords[0] : undefined);
+      if (rawLat === undefined || rawLat === null || rawLng === undefined || rawLng === null) return;
+      const lat = Number(rawLat);
+      const lng = Number(rawLng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return;
+      // The backend's initial default is the city centre, not a live GPS fix.
+      if (hasGeoJSON && lng === 78.0766 && lat === 10.9601) return;
       const color = driver.status === 'available' ? '#2d9d6b' : '#f4a261';
       const icon = window.L.divIcon({
         className: '',
