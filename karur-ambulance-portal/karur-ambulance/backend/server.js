@@ -1,5 +1,18 @@
 // Express and Socket.IO entry point.
 require('dotenv').config();
+
+const isProduction = process.env.NODE_ENV === 'production';
+if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI must be configured.');
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
+  throw new Error('JWT_SECRET must be configured with at least 32 characters.');
+}
+if (isProduction) {
+  if (process.env.OTP_MOCK === 'true') throw new Error('OTP_MOCK must be false in production.');
+  if (!process.env.CLIENT_URL) throw new Error('CLIENT_URL must be configured in production.');
+  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN || !process.env.TWILIO_PHONE_NUMBER) {
+    throw new Error('Twilio credentials must be configured when production OTP delivery is enabled.');
+  }
+}
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
